@@ -26,6 +26,7 @@ public enum MenuThreshold: Int, CaseIterable, Identifiable, Sendable {
 
 public enum MenuSortOrder: String, CaseIterable, Identifiable, Sendable {
     case idle
+    case launch
     case memory
 
     public var id: String { rawValue }
@@ -33,6 +34,7 @@ public enum MenuSortOrder: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .idle: return "По простою"
+        case .launch: return "По запуску"
         case .memory: return "По памяти"
         }
     }
@@ -142,6 +144,8 @@ public struct MenuSnapshot {
         switch sortOrder {
         case .idle:
             rows = tracker.rows(at: now)
+        case .launch:
+            rows = tracker.rows(at: now).sorted(by: Self.launchComesBefore)
         case .memory:
             rows = tracker.rows(at: now, sort: .memory)
         }
@@ -183,6 +187,23 @@ public struct MenuSnapshot {
             knownBytes: selectedKnownBytes,
             unknownCount: selectedUnknown
         )
+    }
+
+    /// Равные даты запуска разрешаются так же, как ничьи в `Tracker`:
+    /// по имени, идентификатору и PID. Порядок не зависит от обхода словаря.
+    private static func launchComesBefore(_ lhs: Row, _ rhs: Row) -> Bool {
+        let left = lhs.entry
+        let right = rhs.entry
+        if left.key.launched != right.key.launched {
+            return left.key.launched < right.key.launched
+        }
+        if left.name != right.name {
+            return left.name < right.name
+        }
+        if left.identifier != right.identifier {
+            return left.identifier < right.identifier
+        }
+        return left.key.pid < right.key.pid
     }
 
     /// Число для значка в строке меню: достигшие порога приложения, кроме

@@ -19,6 +19,17 @@ private enum MenuPage {
     case settings
 }
 
+/// Системная отметка запуска для дополнительной строки в режиме «По запуску».
+/// Показывается у каждой строки, включая активную; форматирование общее с
+/// остальными отметками истории.
+func launchHistoryNote(for row: Row, at now: Date) -> (text: String, help: String) {
+    let launched = row.entry.key.launched
+    return (
+        HistoryText.launch(launched, at: now),
+        HistoryText.launchHelp(launched)
+    )
+}
+
 /// Кэш иконок приложений. Каждая иконка запрашивается у `NSWorkspace` не
 /// чаще одного раза за жизнь процесса, включая неудачные поиски: перерисовки
 /// и обновление времени по минутам работают только с этим словарём.
@@ -179,20 +190,25 @@ struct MenuView: View {
                 .help("Приложения с подтверждённым простоем, достигшим порога. Оценка после перезапуска в порог не входит. Сам порог ничего не закрывает.")
             }
 
-            controlRow(label: "Сортировка") {
-                Picker("Сортировка", selection: sortBinding) {
-                    ForEach(MenuSortOrder.allCases) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel(Text("Сортировка приложений"))
-                .help("Порядок строк в списке.")
-            }
+            sortPicker
         }
         .padding(.horizontal, MenuLayout.horizontalPadding)
         .padding(.vertical, 9)
+    }
+
+    /// Сортировка занимает всю ширину без отдельной подписи: три сегмента
+    /// «По простою», «По запуску» и «По памяти» должны помещаться целиком.
+    private var sortPicker: some View {
+        Picker("Сортировка", selection: sortBinding) {
+            ForEach(MenuSortOrder.allCases) { order in
+                Text(order.title).tag(order)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(Text("Сортировка приложений"))
+        .help("Порядок строк в списке.")
     }
 
     private func controlRow<Content: View>(
@@ -245,7 +261,7 @@ struct MenuView: View {
             .frame(
                 height: listHeight(
                     rowCount: current.rows.count,
-                    historyRowCount: current.rows.filter { historyNote(for: $0) != nil }.count,
+                    historyRowCount: current.rows.filter { rowHistoryNote(for: $0) != nil }.count,
                     orphanCount: orphaned.count
                 )
             )
@@ -274,7 +290,7 @@ struct MenuView: View {
         let isFailed = current.failed.contains(entry.key)
         let isPending = !isFailed && current.pending.contains(entry.key)
         let isSystemProtected = !isExcluded && workspace.tracker.excludedIdentifiers.contains(entry.identifier)
-        let history = historyNote(for: row)
+        let history = rowHistoryNote(for: row)
 
         return AppRowView(
             row: row,
@@ -318,6 +334,16 @@ struct MenuView: View {
             HistoryText.launch(launched, at: now),
             HistoryText.launchHelp(launched)
         )
+    }
+
+    /// Обёртка выбора дополнительной строки. В режиме «По запуску» системная
+    /// дата запуска показывается у каждой строки, включая активную; в
+    /// остальных режимах вызов без изменений переадресуется в `historyNote`.
+    private func rowHistoryNote(for row: Row) -> (text: String, help: String)? {
+        if settings.sortOrder == .launch {
+            return launchHistoryNote(for: row, at: model.now)
+        }
+        return historyNote(for: row)
     }
 
     private func excludedWithoutRunningSection(_ identifiers: [String]) -> some View {
