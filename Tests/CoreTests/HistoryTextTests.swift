@@ -188,6 +188,8 @@ struct HistoryTextTests {
         #expect(help.contains("приложение могло быть активно"))
         #expect(help.contains("не менее"))
         #expect(help.contains("не точный простой"))
+        #expect(help.contains("Время запуска не считается простоем"))
+        #expect(help.contains("в порог не входит"))
     }
 
     @Test("Подсказка об уходе называет последнюю отметку, возможный пробел и нижнюю границу")
@@ -201,5 +203,91 @@ struct HistoryTextTests {
         #expect(help.contains("снова стать активным"))
         #expect(help.contains("не менее"))
         #expect(help.contains("не точный простой"))
+    }
+
+    @Test("Восстановленная оценка показывается через duration, а не как нижняя граница")
+    func estimatedIdleFormatting() {
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 0,
+                isLowerBound: true,
+                estimatedMinutes: 435
+            ) == "≈ 7 ч 15 мин"
+        )
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 7,
+                isLowerBound: false,
+                estimatedMinutes: 60
+            ) == "≈ 1 ч"
+        )
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 435,
+                isLowerBound: false,
+                estimatedMinutes: 0
+            ) == "≈ 0 мин"
+        )
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 0,
+                isLowerBound: true,
+                estimatedMinutes: -15
+            ) == "≈ 0 мин"
+        )
+    }
+
+    @Test("Без восстановленной оценки формат строки остаётся прежним")
+    func nonRestoredIdleFormatting() {
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 0,
+                isLowerBound: true,
+                estimatedMinutes: nil
+            ) == "не менее 0 мин"
+        )
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 435,
+                isLowerBound: true,
+                estimatedMinutes: nil
+            ) == "не менее 7 ч 15 мин"
+        )
+        #expect(
+            HistoryText.idleDescription(
+                minutes: 435,
+                isLowerBound: false,
+                estimatedMinutes: nil
+            ) == "7 ч 15 мин"
+        )
+    }
+
+    @Test("Подсказка о восстановленной оценке отделяет её от подтверждённого простоя")
+    func estimatedIdleHelpExplainsThreshold() {
+        let help = HistoryText.estimatedIdleHelp()
+
+        #expect(help.contains("После перезапуска"))
+        #expect(help.contains("сохранённой отметки"))
+        #expect(help.contains("не подтверждённый простой"))
+        #expect(help.contains("В порог идёт только подтверждённый простой"))
+        #expect(!help.contains("не менее"))
+    }
+
+    @Test("Подсказка к сохранённой отметке объясняет оценку и правило порога")
+    func estimatedDepartureHelpExplainsEstimate() {
+        let departure = historyDate(2026, 12, 25, 9, 0)
+        let help = HistoryText.departureHelp(
+            departure,
+            calendar: historyCalendar,
+            isEstimated: true
+        )
+
+        #expect(help.contains("сохранённой отметки"))
+        #expect(help.contains("25.12.2026 в 09:00"))
+        #expect(help.contains("После перезапуска"))
+        #expect(help.contains("оценку"))
+        #expect(help.contains("не подтверждённый простой"))
+        #expect(help.contains("В порог идёт только подтверждённый простой"))
+        #expect(!help.contains("не менее"))
     }
 }

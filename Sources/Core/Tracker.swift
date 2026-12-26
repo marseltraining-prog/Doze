@@ -30,17 +30,29 @@ public struct Entry: Equatable {
 }
 
 /// One menu row: the observed application together with its idle estimate.
+///
+/// `minutes` is always the confirmed idle time of the current observation
+/// session. `estimatedMinutes`, when present, is the full idle interval from a
+/// persisted start and may include a gap while the utility was not running.
 public struct Row: Equatable {
     public let entry: Entry
     public let minutes: Int
     public let isLowerBound: Bool
     public let isSelectable: Bool
+    public let estimatedMinutes: Int?
 
-    public init(entry: Entry, minutes: Int, isLowerBound: Bool, isSelectable: Bool) {
+    public init(
+        entry: Entry,
+        minutes: Int,
+        isLowerBound: Bool,
+        isSelectable: Bool,
+        estimatedMinutes: Int? = nil
+    ) {
         self.entry = entry
         self.minutes = minutes
         self.isLowerBound = isLowerBound
         self.isSelectable = isSelectable
+        self.estimatedMinutes = estimatedMinutes
     }
 }
 
@@ -62,6 +74,7 @@ public struct Tracker {
     private struct Observed {
         var entry: Entry
         var activity: Activity
+        var estimatedSince: Date?
     }
 
     private var observed: [Key: Observed] = [:]
@@ -85,27 +98,50 @@ public struct Tracker {
     /// `active` is the application the user is in now. A first-seen application
     /// that is not active gets a lower-bound timer starting at `now`, never at
     /// its launch date: we did not observe how long it had been idle before.
-    public mutating func update(_ apps: [Entry], active: Key?, now: Date) {
+    ///
+    /// `restoredIdleStarts` is used only for an instance this Tracker has not
+    /// observed before. It lets a restarted Workspace show a restored estimate
+    /// without changing the confirmed `minutes` of the current session.
+    public mutating func update(
+        _ apps: [Entry],
+        active: Key?,
+        now: Date,
+        restoredIdleStarts: [Key: Date] = [:]
+    ) {
         let previous = observed
         var next: [Key: Observed] = [:]
         next.reserveCapacity(apps.count)
 
         for entry in apps {
             let activity: Activity
+            let estimatedSince: Date?
             if entry.key == active {
                 activity = .active
+                estimatedSince = nil
             } else if let old = previous[entry.key] {
                 switch old.activity {
                 case .idle(let since, let isLowerBound):
                     activity = .idle(since: since, isLowerBound: isLowerBound)
+                    estimatedSince = old.estimatedSince
                 case .active:
                     // The user left this application between two observations.
                     activity = .idle(since: now, isLowerBound: false)
+                    estimatedSince = nil
                 }
             } else {
                 activity = .idle(since: now, isLowerBound: true)
+                if let since = restoredIdleStarts[entry.key],
+                   Self.isValidRestoredStart(since, launched: entry.key.launched, now: now) {
+                    estimatedSince = since
+                } else {
+                    estimatedSince = nil
+                }
             }
-            next[entry.key] = Observed(entry: entry, activity: activity)
+            next[entry.key] = Observed(
+                entry: entry,
+                activity: activity,
+                estimatedSince: estimatedSince
+            )
         }
 
         // Missing instances are gone; a later instance with the same PID has
@@ -121,19 +157,25 @@ public struct Tracker {
         let rows: [Row] = observed.map { _, item in
             let minutes: Int
             let isLowerBound: Bool
+            let estimatedMinutes: Int?
             switch item.activity {
             case .active:
                 minutes = 0
                 isLowerBound = false
+                estimatedMinutes = nil
             case .idle(let since, let lowerBound):
                 minutes = Self.elapsedMinutes(from: since, to: date)
                 isLowerBound = lowerBound
+                estimatedMinutes = item.estimatedSince.map {
+                    Self.elapsedMinutes(from: $0, to: date)
+                }
             }
             return Row(
                 entry: item.entry,
                 minutes: minutes,
                 isLowerBound: isLowerBound,
-                isSelectable: isSelectable(item)
+                isSelectable: isSelectable(item),
+                estimatedMinutes: estimatedMinutes
             )
         }
 
@@ -213,9 +255,23 @@ public struct Tracker {
         return seconds > 0 ? Int(seconds / 60) : 0
     }
 
+    private static func isValidRestoredStart(
+        _ start: Date,
+        launched: Date,
+        now: Date
+    ) -> Bool {
+        let saved = start.timeIntervalSinceReferenceDate
+        let launch = launched.timeIntervalSinceReferenceDate
+        let current = now.timeIntervalSinceReferenceDate
+        guard saved.isFinite, launch.isFinite, current.isFinite else { return false }
+        return saved >= launch && saved <= current
+    }
+
     private static func idleComesBefore(_ lhs: Row, _ rhs: Row) -> Bool {
-        if lhs.minutes != rhs.minutes {
-            return lhs.minutes > rhs.minutes
+        let left = lhs.estimatedMinutes ?? lhs.minutes
+        let right = rhs.estimatedMinutes ?? rhs.minutes
+        if left != right {
+            return left > right
         }
         return tieComesBefore(lhs, rhs)
     }

@@ -176,7 +176,7 @@ struct MenuView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .accessibilityLabel(Text("Порог простоя"))
-                .help("Приложения, достигшие порога. Сам порог ничего не закрывает.")
+                .help("Приложения с подтверждённым простоем, достигшим порога. Оценка после перезапуска в порог не входит. Сам порог ничего не закрывает.")
             }
 
             controlRow(label: "Сортировка") {
@@ -245,7 +245,7 @@ struct MenuView: View {
             .frame(
                 height: listHeight(
                     rowCount: current.rows.count,
-                    historyRowCount: current.rows.filter(\.isLowerBound).count,
+                    historyRowCount: current.rows.filter { historyNote(for: $0) != nil }.count,
                     orphanCount: orphaned.count
                 )
             )
@@ -284,7 +284,11 @@ struct MenuView: View {
             isFailed: isFailed,
             canToggleException: !isSystemProtected,
             icon: AppIconStore.icon(for: entry.identifier),
-            idleDescription: idleText(row.minutes, isLowerBound: row.isLowerBound),
+            idleDescription: HistoryText.idleDescription(
+                minutes: row.minutes,
+                isLowerBound: row.isLowerBound,
+                estimatedMinutes: row.estimatedMinutes
+            ),
             memoryText: formatMemory(entry.bytes),
             historyText: history?.text,
             historyHelp: history?.help,
@@ -295,17 +299,20 @@ struct MenuView: View {
         )
     }
 
-    /// Дополнительная компактная строка только для нижней границы: последняя
-    /// наблюдавшаяся отметка, а если её нет — время запуска приложения.
+    /// Дополнительная компактная строка для нижней границы или восстановленной
+    /// оценки. Для оценки показывается только сохранённая отметка: время
+    /// запуска не выдаётся за простой.
     private func historyNote(for row: Row) -> (text: String, help: String)? {
-        guard row.isLowerBound else { return nil }
+        let isEstimated = row.estimatedMinutes != nil
+        guard row.isLowerBound || isEstimated else { return nil }
         let now = model.now
         if let departure = workspace.previousDeparture(for: row.entry.key) {
             return (
                 HistoryText.departure(departure, at: now),
-                HistoryText.departureHelp(departure)
+                HistoryText.departureHelp(departure, isEstimated: isEstimated)
             )
         }
+        guard !isEstimated else { return nil }
         let launched = row.entry.key.launched
         return (
             HistoryText.launch(launched, at: now),
@@ -439,7 +446,7 @@ struct MenuView: View {
                 Button("По порогу \(settings.threshold.title)") {
                     model.selectByThreshold()
                 }
-                .help("Отметить приложения с простоем не менее \(settings.threshold.rawValue) мин. Порог сам ничего не закрывает.")
+                .help("Отметить приложения с подтверждённым простоем не менее \(settings.threshold.rawValue) мин. Оценка после перезапуска в порог не входит. Порог сам ничего не закрывает.")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -612,7 +619,15 @@ struct MenuView: View {
                 Divider()
                     .padding(.vertical, 1)
 
-                Text("«Не менее» означает, что приложение уже работало при запуске «Простоя»: точная история неизвестна, показано только подтверждённое время. Автозапуск при входе сокращает этот пробел — наблюдение начинается раньше. Включайте его, только если это удобно.")
+                Text(
+                    "«Не менее» означает, что приложение уже работало при запуске «Простоя»: "
+                        + "точная история неизвестна, показано только подтверждённое время. "
+                        + "После перезапуска «≈» показывает оценку с сохранённой отметки, "
+                        + "а в порог идёт только подтверждённый простой. "
+                        + "Время запуска не считается простоем. "
+                        + "Автозапуск при входе сокращает этот пробел — наблюдение начинается раньше. "
+                        + "Включайте его, только если это удобно."
+                )
                     .font(.system(size: 11))
                     .foregroundStyle(Color(nsColor: NSColor.secondaryLabelColor))
                     .fixedSize(horizontal: false, vertical: true)
@@ -831,11 +846,19 @@ private struct AppRowView: View {
     }
 
     private var idleHelp: String {
+        let estimateHelp = row.estimatedMinutes == nil
+            ? ""
+            : " " + HistoryText.estimatedIdleHelp()
         if isFailed {
             return "Запрос на выход не завершился: приложение осталось открытым, простой продолжает учитываться."
+                + estimateHelp
         }
         if isPending {
             return "Запрос на выход отправлен, но приложение ещё открыто."
+                + estimateHelp
+        }
+        if row.estimatedMinutes != nil {
+            return HistoryText.estimatedIdleHelp()
         }
         if row.isLowerBound {
             return "Приложение уже работало при запуске: простой составляет не менее указанного времени."

@@ -158,10 +158,11 @@ public final class Workspace: ObservableObject {
         )
     }
 
-    /// The last departure that was really observed from this live instance,
-    /// for reference only. It never adds idle time, changes selection or
-    /// affects the threshold. No history is returned for a closed or
-    /// relaunched instance or after the user has returned to the app.
+    /// The last departure that was really observed from this live instance.
+    /// A background instance first seen without a focus is remembered for its
+    /// restored estimate, but is not reported here as a departure. No history
+    /// is returned for a closed or relaunched instance, an active instance or
+    /// after the user has returned to the app.
     public func previousDeparture(for key: Key) -> Date? {
         history.departure(for: key)
     }
@@ -184,16 +185,22 @@ public final class Workspace: ObservableObject {
         let previousActive = lastResolvedActive
         let active = resolveActiveKey(frontmost: frontmost, entries: entries)
         let focus = historyFocus(frontmost: frontmost, explicitFocus: explicitFocus)
-        tracker.update(entries, active: active, now: now)
-        lastResolvedActive = active
-        reconcileQuitState(runningKeys: Set(entries.map(\.key)))
-        history.observe(
+        let restoredIdleStarts = history.observe(
             entries: entries,
             previousFocus: previousFocus,
             previousActive: previousActive,
+            active: active,
             focus: focus,
             at: now
         )
+        tracker.update(
+            entries,
+            active: active,
+            now: now,
+            restoredIdleStarts: restoredIdleStarts
+        )
+        lastResolvedActive = active
+        reconcileQuitState(runningKeys: Set(entries.map(\.key)))
     }
 
     private func historyFocus(
