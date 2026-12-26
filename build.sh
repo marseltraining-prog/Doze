@@ -9,6 +9,7 @@ PRODUCT="Doze"
 DIST="$ROOT/dist"
 APP="$DIST/$PRODUCT.app"
 PLIST="$ROOT/Resources/Info.plist"
+ICON="$ROOT/Resources/AppIcon.icns"
 
 cd "$ROOT"
 
@@ -93,9 +94,15 @@ if [[ -d "$APP" ]]; then
   rm -rf -- "$APP"
 fi
 
-mkdir -p "$APP/Contents/MacOS"
+if [[ ! -f "$ICON" ]]; then
+  echo "Не найден значок приложения: $ICON" >&2
+  exit 1
+fi
+
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 /usr/bin/install -m 0755 "$BINARY" "$APP/Contents/MacOS/$PRODUCT"
 /usr/bin/install -m 0644 "$PLIST" "$APP/Contents/Info.plist"
+/usr/bin/install -m 0644 "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 /usr/bin/codesign --force --sign - --timestamp=none "$APP"

@@ -1,8 +1,10 @@
+<img src="Resources/AppIcon.png" width="112" alt="Белый полумесяц с часами">
+
 # Простой
 
 Утилита для строки меню macOS. Показывает, сколько времени прошло с последнего переключения из каждой программы и сколько памяти она занимает. Завершает только выбранные вручную приложения.
 
-**[Скачать 0.1.0 для Mac с Apple Silicon](https://github.com/marseltraining-prog/Doze/releases/download/v0.1.0/Doze-0.1.0.zip)** · [Что изменилось](CHANGELOG.md) · [План разработки](project_plan.md)
+**[Скачать 0.1.1 для Mac с Apple Silicon](https://github.com/marseltraining-prog/Doze/releases/download/v0.1.1/Doze-0.1.1.zip)** · [Что изменилось](CHANGELOG.md) · [План разработки](project_plan.md)
 
 ## Установка
 
