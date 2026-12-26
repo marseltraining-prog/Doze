@@ -4,32 +4,79 @@
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PRODUCT="Doze"
-APP="$ROOT/dist/Doze.app"
+DIST="$ROOT/dist"
+APP="$DIST/$PRODUCT.app"
 PLIST="$ROOT/Resources/Info.plist"
 
 cd "$ROOT"
 
 /usr/bin/plutil -lint "$PLIST" >/dev/null
 
+# Локальный кэш модулей Clang: сборка не зависит от общего кэша пользователя
+# и от каталогов, недоступных для записи в ограниченной среде.
+export CLANG_MODULE_CACHE_PATH="$ROOT/.build/clang-module-cache"
+
+SWIFTPM_FLAGS=(
+  --scratch-path "$ROOT/.build"
+  --cache-path "$ROOT/.build/swiftpm-cache"
+  --config-path "$ROOT/.build/swiftpm-config"
+  --security-path "$ROOT/.build/swiftpm-security"
+  --manifest-cache local
+)
+
+# В среде, которая уже запущена в песочнице и не умеет вкладывать sandbox-exec,
+# задайте DOZE_DISABLE_SANDBOX=1: SwiftPM получит --disable-sandbox.
+if [[ "${DOZE_DISABLE_SANDBOX:-0}" == "1" ]]; then
+  SWIFTPM_FLAGS+=(--disable-sandbox)
+fi
+
+# Необязательный выбор SDK: DOZE_SDK=/путь/к/MacOSX.sdk. По умолчанию SwiftPM
+# использует SDK, выбранный средствами разработчика.
+if [[ -n "${DOZE_SDK:-}" ]]; then
+  SWIFTPM_FLAGS+=(--sdk "$DOZE_SDK")
+fi
+
+# Проверяет, что удалить можно только ожидаемый каталог приложения внутри
+# настоящего (не символического) dist. Вызывается до сборки и прямо перед
+# удалением: если dist или dist/Doze.app подменили ссылкой, скрипт остановится.
+ensure_safe_dist() {
+  if [[ -L "$DIST" ]]; then
+    echo "Каталог dist — символическая ссылка; сборка остановлена." >&2
+    exit 1
+  fi
+  if [[ -e "$DIST" && ! -d "$DIST" ]]; then
+    echo "dist существует, но это не каталог; сборка остановлена." >&2
+    exit 1
+  fi
+  mkdir -p "$DIST"
+  if [[ "$(cd "$DIST" && pwd -P)" != "$DIST" ]]; then
+    echo "dist указывает за пределы ожидаемого каталога; сборка остановлена." >&2
+    exit 1
+  fi
+
+  if [[ -L "$APP" ]]; then
+    echo "dist/Doze.app — символическая ссылка; удаление остановлено." >&2
+    exit 1
+  fi
+  if [[ -e "$APP" && ! -d "$APP" ]]; then
+    echo "dist/Doze.app существует, но это не каталог приложения; удаление остановлено." >&2
+    exit 1
+  fi
+}
+
+ensure_safe_dist
+
 swift build \
   --configuration release \
   --product "$PRODUCT" \
-  --scratch-path "$ROOT/.build" \
-  --cache-path "$ROOT/.build/swiftpm-cache" \
-  --config-path "$ROOT/.build/swiftpm-config" \
-  --security-path "$ROOT/.build/swiftpm-security" \
-  --manifest-cache local
+  "${SWIFTPM_FLAGS[@]}"
 
 BIN_DIR="$(
   swift build \
     --configuration release \
-    --scratch-path "$ROOT/.build" \
-    --cache-path "$ROOT/.build/swiftpm-cache" \
-    --config-path "$ROOT/.build/swiftpm-config" \
-    --security-path "$ROOT/.build/swiftpm-security" \
-    --manifest-cache local \
+    "${SWIFTPM_FLAGS[@]}" \
     --show-bin-path
 )"
 BINARY="$BIN_DIR/$PRODUCT"
@@ -39,7 +86,13 @@ if [[ ! -x "$BINARY" ]]; then
   exit 1
 fi
 
-rm -rf -- "$APP"
+# Повторная проверка непосредственно перед удалением: удаляем только
+# dist/Doze.app, если dist остался настоящим каталогом внутри проекта.
+ensure_safe_dist
+if [[ -d "$APP" ]]; then
+  rm -rf -- "$APP"
+fi
+
 mkdir -p "$APP/Contents/MacOS"
 /usr/bin/install -m 0755 "$BINARY" "$APP/Contents/MacOS/$PRODUCT"
 /usr/bin/install -m 0644 "$PLIST" "$APP/Contents/Info.plist"

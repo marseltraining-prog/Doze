@@ -8,9 +8,11 @@ let package = Package(
     ],
     products: [
         .library(name: "Core", targets: ["Core"]),
+        .executable(name: "Doze", targets: ["Doze"]),
     ],
     targets: [
         .target(name: "Core"),
-        .testTarget(name: "CoreTests", dependencies: ["Core"]),
+        .executableTarget(name: "Doze", dependencies: ["Core"]),
+        .testTarget(name: "CoreTests", dependencies: ["Core", "Doze"]),
     ]
 )
