@@ -6,6 +6,7 @@ private enum MenuLayout {
     static let width: CGFloat = 384
     static let horizontalPadding: CGFloat = 14
     static let rowHeight: CGFloat = 46
+    static let historyRowHeight: CGFloat = 60
     static let rowSpacing: CGFloat = 2
     static let listPadding: CGFloat = 6
     static let maxListHeight: CGFloat = 286
@@ -241,7 +242,13 @@ struct MenuView: View {
                 .padding(MenuLayout.listPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: listHeight(rowCount: current.rows.count, orphanCount: orphaned.count))
+            .frame(
+                height: listHeight(
+                    rowCount: current.rows.count,
+                    historyRowCount: current.rows.filter(\.isLowerBound).count,
+                    orphanCount: orphaned.count
+                )
+            )
         }
     }
 
@@ -267,6 +274,7 @@ struct MenuView: View {
         let isFailed = current.failed.contains(entry.key)
         let isPending = !isFailed && current.pending.contains(entry.key)
         let isSystemProtected = !isExcluded && workspace.tracker.excludedIdentifiers.contains(entry.identifier)
+        let history = historyNote(for: row)
 
         return AppRowView(
             row: row,
@@ -278,10 +286,30 @@ struct MenuView: View {
             icon: AppIconStore.icon(for: entry.identifier),
             idleDescription: idleText(row.minutes, isLowerBound: row.isLowerBound),
             memoryText: formatMemory(entry.bytes),
+            historyText: history?.text,
+            historyHelp: history?.help,
             onToggle: { model.toggleSelection(for: row) },
             onToggleException: {
                 model.setExcluded(!isExcluded, identifier: entry.identifier)
             }
+        )
+    }
+
+    /// Дополнительная компактная строка только для нижней границы: последняя
+    /// наблюдавшаяся отметка, а если её нет — время запуска приложения.
+    private func historyNote(for row: Row) -> (text: String, help: String)? {
+        guard row.isLowerBound else { return nil }
+        let now = model.now
+        if let departure = workspace.previousDeparture(for: row.entry.key) {
+            return (
+                HistoryText.departure(departure, at: now),
+                HistoryText.departureHelp(departure)
+            )
+        }
+        let launched = row.entry.key.launched
+        return (
+            HistoryText.launch(launched, at: now),
+            HistoryText.launchHelp(launched)
         )
     }
 
@@ -334,11 +362,18 @@ struct MenuView: View {
 
     /// Высота прокручиваемой части: список остаётся компактным при малом
     /// числе строк и начинает прокручиваться, когда перестаёт помещаться.
-    private func listHeight(rowCount: Int, orphanCount: Int) -> CGFloat {
+    /// Строки с нижней границей выше: в них помещается третья строка истории.
+    private func listHeight(
+        rowCount: Int,
+        historyRowCount: Int,
+        orphanCount: Int
+    ) -> CGFloat {
         let hasExcludedSection = orphanCount > 0
         let childCount = rowCount + (hasExcludedSection ? 1 : 0)
+        let historyRows = min(max(0, historyRowCount), rowCount)
 
-        var height = CGFloat(rowCount) * MenuLayout.rowHeight
+        var height = CGFloat(rowCount - historyRows) * MenuLayout.rowHeight
+            + CGFloat(historyRows) * MenuLayout.historyRowHeight
         if hasExcludedSection {
             let sectionHeight = MenuLayout.orphanHeaderHeight
                 + CGFloat(orphanCount) * MenuLayout.orphanRowHeight
@@ -577,6 +612,11 @@ struct MenuView: View {
                 Divider()
                     .padding(.vertical, 1)
 
+                Text("«Не менее» означает, что приложение уже работало при запуске «Простоя»: точная история неизвестна, показано только подтверждённое время. Автозапуск при входе сокращает этот пробел — наблюдение начинается раньше. Включайте его, только если это удобно.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(nsColor: NSColor.secondaryLabelColor))
+                    .fixedSize(horizontal: false, vertical: true)
+
                 Text("Порог, сортировка и исключения сохраняются на этом Mac. Исключения запоминаются по идентификатору приложения.")
                     .font(.system(size: 11))
                     .foregroundStyle(Color(nsColor: NSColor.secondaryLabelColor))
@@ -616,6 +656,8 @@ private struct AppRowView: View {
     let icon: NSImage
     let idleDescription: String
     let memoryText: String
+    let historyText: String?
+    let historyHelp: String?
     let onToggle: () -> Void
     let onToggleException: () -> Void
 
@@ -631,6 +673,8 @@ private struct AppRowView: View {
         icon: NSImage,
         idleDescription: String,
         memoryText: String,
+        historyText: String?,
+        historyHelp: String?,
         onToggle: @escaping () -> Void,
         onToggleException: @escaping () -> Void
     ) {
@@ -643,6 +687,8 @@ private struct AppRowView: View {
         self.icon = icon
         self.idleDescription = idleDescription
         self.memoryText = memoryText
+        self.historyText = historyText
+        self.historyHelp = historyHelp
         self.onToggle = onToggle
         self.onToggleException = onToggleException
     }
@@ -688,6 +734,17 @@ private struct AppRowView: View {
                     .foregroundStyle(Color(nsColor: NSColor.secondaryLabelColor))
                     .lineLimit(1)
                     .help(idleHelp)
+
+                if let historyText {
+                    Text(historyText)
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(nsColor: NSColor.secondaryLabelColor))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(historyHelp ?? "")
+                }
             }
 
             Spacer(minLength: 4)
@@ -730,7 +787,7 @@ private struct AppRowView: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: MenuLayout.rowHeight)
+        .frame(height: historyText == nil ? MenuLayout.rowHeight : MenuLayout.historyRowHeight)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(rowBackground)

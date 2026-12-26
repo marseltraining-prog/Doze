@@ -91,10 +91,13 @@ public final class Workspace: ObservableObject {
     let clock: () -> Date
     let quitTimeout: TimeInterval
     let ownIdentifier: String?
+    var history: ActivityHistory
 
     /// The last real frontmost application. It survives the moments when the
     /// utility itself holds focus (its menu is open).
     var lastActiveKey: Key?
+    /// The app that was active in the latest model snapshot.
+    private var lastResolvedActive: Key?
     /// Last memory read per instance; reused when memory was not requested.
     var knownMemory: [Key: UInt64] = [:]
     /// Candidate applications from the most recent snapshot.
@@ -115,16 +118,26 @@ public final class Workspace: ObservableObject {
     ///     never listed or quit; defaults to the main bundle identifier.
     ///   - quitTimeout: seconds an accepted request may wait for termination.
     ///   - now: clock used for every timestamp given to the model.
+    ///   - history: local departure store. With no `source`, the real
+    ///     workspace uses `UserDefaults.standard`. A substitute source uses
+    ///     memory only unless a store is supplied explicitly.
     public init(
         source: (any WorkspaceSource)? = nil,
         ownBundleIdentifier: String? = nil,
         quitTimeout: TimeInterval = Workspace.defaultQuitTimeout,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        history: ActivityHistory? = nil
     ) {
+        let usesRealSource = source == nil
         self.source = source ?? NSWorkspaceSource()
         self.ownIdentifier = ownBundleIdentifier ?? Bundle.main.bundleIdentifier
         self.quitTimeout = quitTimeout
         self.clock = now
+        self.history = history ?? (
+            usesRealSource
+                ? ActivityHistory(defaults: .standard)
+                : ActivityHistory.disabled
+        )
         self.tracker = Tracker()
         self.observation = self.source.startObserving { [weak self] event in
             self?.handle(event)
@@ -145,13 +158,53 @@ public final class Workspace: ObservableObject {
         )
     }
 
+    /// The last departure that was really observed from this live instance,
+    /// for reference only. It never adds idle time, changes selection or
+    /// affects the threshold. No history is returned for a closed or
+    /// relaunched instance or after the user has returned to the app.
+    public func previousDeparture(for key: Key) -> Date? {
+        history.departure(for: key)
+    }
+
     private func apply(apps: [RunningApp], frontmost: RunningApp?, memory: Bool) {
+        apply(apps: apps, frontmost: frontmost, memory: memory, explicitFocus: false)
+    }
+
+    private func apply(
+        apps: [RunningApp],
+        frontmost: RunningApp?,
+        memory: Bool,
+        explicitFocus: Bool
+    ) {
         let candidates = apps.filter(isCandidate)
         runningCandidates = candidates
         let entries = makeEntries(from: candidates, readMemory: memory)
+        let now = clock()
+        let previousFocus = lastActiveKey
+        let previousActive = lastResolvedActive
         let active = resolveActiveKey(frontmost: frontmost, entries: entries)
-        tracker.update(entries, active: active, now: clock())
+        let focus = historyFocus(frontmost: frontmost, explicitFocus: explicitFocus)
+        tracker.update(entries, active: active, now: now)
+        lastResolvedActive = active
         reconcileQuitState(runningKeys: Set(entries.map(\.key)))
+        history.observe(
+            entries: entries,
+            previousFocus: previousFocus,
+            previousActive: previousActive,
+            focus: focus,
+            at: now
+        )
+    }
+
+    private func historyFocus(
+        frontmost: RunningApp?,
+        explicitFocus: Bool
+    ) -> ActivityHistory.Focus? {
+        guard let frontmost, !isOwnApplication(frontmost) else { return nil }
+        return ActivityHistory.Focus(
+            key: frontmost.key,
+            isExplicit: explicitFocus
+        )
     }
 
     /// Remembers the last real frontmost application, but keeps the previous
@@ -210,11 +263,13 @@ public final class Workspace: ObservableObject {
             apply(
                 apps: source.runningApplications(),
                 frontmost: app,
-                memory: false
+                memory: false,
+                explicitFocus: true
             )
         case .terminated(let app):
             if let key = app.key {
                 stopTrackingQuit(for: key)
+                history.discard(key: key)
             }
             refresh(memory: false)
         }
